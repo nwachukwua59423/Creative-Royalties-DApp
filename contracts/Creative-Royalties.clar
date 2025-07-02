@@ -1,34 +1,4 @@
 
-;; title: Creative-Royalties
-;; version:
-;; summary:
-;; description:
-
-;; traits
-;;
-
-;; token definitions
-;;
-
-;; constants
-;;
-
-;; data vars
-;;
-
-;; data maps
-;;
-
-;; public functions
-;;
-
-;; read only functions
-;;
-
-;; private functions
-;;
-
-
 (define-constant contract-owner tx-sender)
 (define-constant err-owner-only (err u100))
 (define-constant err-not-found (err u101))
@@ -37,6 +7,10 @@
 (define-constant err-insufficient-funds (err u104))
 (define-constant err-already-exists (err u105))
 (define-constant err-invalid-royalty-split (err u106))
+(define-constant err-auction-not-found (err u107))
+(define-constant err-auction-ended (err u108))
+(define-constant err-bid-too-low (err u109))
+(define-constant err-auction-active (err u110))
 
 (define-data-var next-artwork-id uint u1)
 (define-data-var platform-fee-percentage uint u250)
@@ -315,4 +289,99 @@
     )
     (ok (match last-sale sale-data (get buyer sale-data) (get creator artwork)))
   )
+)
+
+
+(define-map artwork-auctions
+  { artwork-id: uint }
+  {
+    seller: principal,
+    min-bid: uint,
+    current-bid: uint,
+    current-bidder: (optional principal),
+    end-block: uint,
+    is-active: bool
+  }
+)
+
+(define-public (start-auction (artwork-id uint) (min-bid uint) (duration uint))
+  (let
+    (
+      (artwork (unwrap! (map-get? artworks { artwork-id: artwork-id }) err-not-found))
+      (current-owner (unwrap! (get-current-owner artwork-id) err-not-found))
+    )
+    (asserts! (is-eq tx-sender current-owner) err-unauthorized)
+    (asserts! (> min-bid u0) err-invalid-percentage)
+    (asserts! (> duration u0) err-invalid-percentage)
+    (asserts! (is-none (map-get? artwork-auctions { artwork-id: artwork-id })) err-already-exists)
+    (map-set artwork-auctions
+      { artwork-id: artwork-id }
+      {
+        seller: tx-sender,
+        min-bid: min-bid,
+        current-bid: u0,
+        current-bidder: none,
+        end-block: (+ stacks-block-height duration),
+        is-active: true
+      }
+    )
+    (ok true)
+  )
+)
+
+(define-public (place-bid (artwork-id uint) (bid-amount uint))
+  (let
+    (
+      (auction (unwrap! (map-get? artwork-auctions { artwork-id: artwork-id }) err-auction-not-found))
+      (previous-bidder (get current-bidder auction))
+      (previous-bid (get current-bid auction))
+    )
+    (asserts! (get is-active auction) err-auction-not-found)
+    (asserts! (< stacks-block-height (get end-block auction)) err-auction-ended)
+    (asserts! (>= bid-amount (get min-bid auction)) err-bid-too-low)
+    (asserts! (> bid-amount previous-bid) err-bid-too-low)
+    (try! (stx-transfer? bid-amount tx-sender (as-contract tx-sender)))
+    (match previous-bidder
+      bidder (try! (as-contract (stx-transfer? previous-bid tx-sender bidder)))
+      true
+    )
+    (map-set artwork-auctions
+      { artwork-id: artwork-id }
+      (merge auction {
+        current-bid: bid-amount,
+        current-bidder: (some tx-sender)
+      })
+    )
+    (ok true)
+  )
+)
+
+(define-public (finalize-auction (artwork-id uint))
+  (let
+    (
+      (auction (unwrap! (map-get? artwork-auctions { artwork-id: artwork-id }) err-auction-not-found))
+      (artwork (unwrap! (map-get? artworks { artwork-id: artwork-id }) err-not-found))
+      (final-price (get current-bid auction))
+      (winner (unwrap! (get current-bidder auction) err-not-found))
+    )
+    (asserts! (get is-active auction) err-auction-not-found)
+    (asserts! (>= stacks-block-height (get end-block auction)) err-auction-active)
+    (asserts! (> final-price u0) err-insufficient-funds)
+    (let
+      (
+        (royalty-amount (/ (* final-price (get royalty-percentage artwork)) u10000))
+        (platform-fee (/ (* final-price (var-get platform-fee-percentage)) u10000))
+        (seller-amount (- (- final-price royalty-amount) platform-fee))
+      )
+      (try! (distribute-royalties artwork-id royalty-amount))
+      (try! (as-contract (stx-transfer? seller-amount tx-sender (get seller auction))))
+      (try! (as-contract (stx-transfer? platform-fee tx-sender contract-owner)))
+      (map-delete artwork-auctions { artwork-id: artwork-id })
+      (ok winner)
+    )
+  )
+)
+
+(define-read-only (get-auction (artwork-id uint))
+  (map-get? artwork-auctions { artwork-id: artwork-id })
 )
