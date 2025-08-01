@@ -9,6 +9,11 @@ requirements = []
 path = 'contracts/Creative-Royalties.clar'
 clarity_version = 3
 epoch = 3.1
+
+[contracts.Creator-Verification]
+path = 'contracts/Creator-Verification.clar'
+clarity_version = 3
+epoch = 3.1
 [repl.analysis]
 passes = ['check_checker']
 
