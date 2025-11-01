@@ -25,6 +25,10 @@ path = 'contracts/Creator-Patronage.clar'
 clarity_version = 3
 epoch = 3.1
 
+[contracts.Creator-Milestones]
+path = 'contracts/Creator-Milestones.clar'
+clarity_version = 3
+epoch = 3.1
 [repl.analysis]
 passes = ['check_checker']
 
